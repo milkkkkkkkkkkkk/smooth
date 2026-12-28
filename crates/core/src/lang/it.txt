@@ -412,6 +412,7 @@ Takes the most memory = Usano più memoria
 Works the hardest = Usano più CPU
 Feels like = Percepita
 Wind = Vento
+Last 5 hours = Ultime 5 ore
 Qingping = Qingping
 Temperature = Temperatura
 Sampled = Rilevato

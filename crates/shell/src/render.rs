@@ -89,7 +89,22 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
     Some(vec![match name {
         "bar" => return Some(vec![]),
         "qingping" | "widget-qingping" => {
-            st.qingping = Some(Ok(os::qingping::Reading { name: "Qingping Air Monitor".into(), co2: Some(782.0), temperature: Some(23.6), humidity: Some(48.2), sampled: Some(os::util::now()) }));
+            st.qingping = Some(Ok(os::qingping::Reading {
+                name: "Qingping Air Monitor".into(),
+                co2: Some(782.0),
+                temperature: Some(23.6),
+                humidity: Some(48.2),
+                sampled: Some(os::util::now()),
+                ..Default::default()
+            }));
+            let end = os::util::now();
+            let samples = (0..30)
+                .map(|i| {
+                    let v = (i as f64 * 0.45).sin();
+                    (end - (29 - i) * 600, [Some(710.0 + 150.0 * v), Some(23.0 + v), Some(47.0 - v)])
+                })
+                .collect();
+            st.qingping_history = Some(Ok(os::qingping::History { end, samples }));
             if name == "qingping" {
                 What::Island(Island::Qingping)
             } else {

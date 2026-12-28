@@ -415,6 +415,7 @@ Takes the most memory = En çok bellek kullananlar
 Works the hardest = İşlemciyi en çok kullananlar
 Feels like = Hissedilen
 Wind = Rüzgâr
+Last 5 hours = Son 5 saat
 Qingping = Qingping
 Temperature = Sıcaklık
 Sampled = Ölçüm

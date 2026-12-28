@@ -278,6 +278,18 @@ impl App {
                 }
                 self.dirty |= topic::NET;
             }
+            Act::QingpingMetric(metric) => {
+                let panel = What::Widget(smooth_core::config::Island::Qingping);
+                if self.is_open(&panel, at.monitor) && self.st.qingping_metric == metric && matches!(at.slot, Slot::Bar(_)) {
+                    self.close(true);
+                } else {
+                    self.st.qingping_metric = metric;
+                    self.dirty |= topic::QINGPING;
+                    if !self.is_open(&panel, at.monitor) {
+                        self.open(panel, Some(at.monitor), None);
+                    }
+                }
+            }
             Act::RefreshQingping => self.after(Tick::Qingping, 0),
             Act::RefreshWifi => self.after(Tick::Rescan, 0),
             Act::Bluetooth(on) => {

@@ -413,6 +413,7 @@ Takes the most memory = Utilisent le plus de mémoire
 Works the hardest = Utilisent le plus le CPU
 Feels like = Ressenti
 Wind = Vent
+Last 5 hours = 5 dernières heures
 Qingping = Qingping
 Temperature = Température
 Sampled = Mesure

@@ -416,6 +416,7 @@ Takes the most memory = Dùng nhiều bộ nhớ nhất
 Works the hardest = Dùng CPU nhiều nhất
 Feels like = Cảm giác như
 Wind = Gió
+Last 5 hours = 5 giờ qua
 Qingping = Qingping
 Temperature = Nhiệt độ
 Sampled = Đo lúc

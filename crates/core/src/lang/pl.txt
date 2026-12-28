@@ -412,6 +412,7 @@ Takes the most memory = Zajmują najwięcej pamięci
 Works the hardest = Najbardziej obciążają
 Feels like = Odczuwalna
 Wind = Wiatr
+Last 5 hours = Ostatnie 5 godzin
 Qingping = Qingping
 Temperature = Temperatura
 Sampled = Pomiar

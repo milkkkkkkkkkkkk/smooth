@@ -415,6 +415,7 @@ Takes the most memory = メモリ使用量が多いアプリ
 Works the hardest = CPU使用率が高いアプリ
 Feels like = 体感
 Wind = 風
+Last 5 hours = 過去5時間
 Qingping = Qingping
 Temperature = 温度
 Sampled = 測定

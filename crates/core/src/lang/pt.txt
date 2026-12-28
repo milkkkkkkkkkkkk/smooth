@@ -416,6 +416,7 @@ Takes the most memory = Mais usam memória
 Works the hardest = Mais usam o processador
 Feels like = Sensação
 Wind = Vento
+Last 5 hours = Últimas 5 horas
 Qingping = Qingping
 Temperature = Temperatura
 Sampled = Amostra

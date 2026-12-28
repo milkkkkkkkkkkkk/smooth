@@ -413,6 +413,7 @@ Takes the most memory = Ezek használják a legtöbb memóriát
 Works the hardest = Ezek terhelik leginkább a processzort
 Feels like = Hőérzet
 Wind = Szél
+Last 5 hours = Az elmúlt 5 óra
 Qingping = Qingping
 Temperature = Hőmérséklet
 Sampled = Mérés

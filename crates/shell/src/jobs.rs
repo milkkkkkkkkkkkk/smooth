@@ -54,6 +54,7 @@ pub enum Msg {
     Weather(Option<Weather>),
     Towns(Vec<Town>),
     Events(Vec<Event>),
+    QingpingHistory(os::qingping::Client, Result<os::qingping::History, os::qingping::Failure>),
     Qingping(os::qingping::Client, Result<os::qingping::Reading, os::qingping::Failure>),
     Github(Vec<(Date, u8, u32)>),
     Limits(Vec<Plan>, Found),
@@ -358,6 +359,14 @@ pub fn calendars(link: &Link, urls: Vec<String>) {
 fn hash(s: &str) -> u64 {
     s.bytes().fold(0xcbf2_9ce4_8422_2325, |h, b| (h ^ b as u64).wrapping_mul(0x100_0000_01b3))
 }
+pub fn qingping_history(link: &Link, mut client: os::qingping::Client, mac: String) {
+    let link = link.clone();
+    thread("qingping-history", move || {
+        let result = client.history(&mac);
+        link.send(Msg::QingpingHistory(client, result));
+    });
+}
+
 pub fn qingping(link: &Link, mut client: os::qingping::Client) {
     let link = link.clone();
     thread("qingping", move || {

@@ -415,6 +415,7 @@ Takes the most memory = 内存占用最高
 Works the hardest = 处理器占用最高
 Feels like = 体感温度
 Wind = 风速
+Last 5 hours = 最近 5 小时
 Qingping = 青萍
 Temperature = 温度
 Sampled = 采样

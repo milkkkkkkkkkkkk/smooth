@@ -8,6 +8,7 @@ use smooth_core::i18n::{capital, plural, span, tr, weekday, weekday_short};
 use smooth_core::usage::{seats, Plan, Window};
 use smooth_core::{rect, Rect};
 use smooth_platform::media::{Button, Cmd, Player};
+use smooth_platform::qingping::{Metric, WINDOW};
 use smooth_platform::wins::Win;
 
 const PAD: f32 = 18.0;
@@ -32,7 +33,7 @@ pub fn size(st: &State, ctx: Ctx, w: &What) -> (f32, f32) {
             Island::Disk => (330.0, PAD * 2.0 + 34.0 + st.stats.disks.len().max(1) as f32 * 72.0 + 40.0),
             Island::Ai => (404.0, (PAD * 2.0 + 34.0 + if plans(st).next().is_none() { 210.0 } else { plans_height(st) - 10.0 }).min(max).min(620.0)),
             Island::Github => (400.0, 260.0),
-            Island::Qingping => (356.0, 190.0),
+            Island::Qingping => (432.0, 366.0f32.min(max)),
             Island::ScreenTime => (350.0, PAD * 2.0 + 40.0 + 60.0 + 118.0 + 8.0 + 6.0 * 38.0),
             Island::Wallpaper => (440.0, 460.0f32.min(max)),
             Island::Apps => {
@@ -374,14 +375,26 @@ fn qingping(ui: &mut Ui, mut a: Rect) {
     let stale = r.stale(utc(st));
     title(ui, &mut a, if r.name.is_empty() { tr("Qingping") } else { &r.name }, if stale { tr("Old sample") } else { tr("Qingping") });
     a.cut_top(5.0);
-    let labels = ["CO₂ · ppm", tr("Temperature"), tr("Humidity")];
-    let row = a.cut_top(70.0).columns(3, 8.0);
-    for ((mut tile, name), value) in row.into_iter().zip(labels).zip(air_values(r)) {
-        ui.card(tile);
-        tile.cut_top(8.0);
-        ui.center(name, tile.cut_top(20.0), 12.0, 400, c.dim);
+    let row = a.cut_top(64.0).columns(3, 8.0);
+    for ((mut tile, metric), value) in row.into_iter().zip(Metric::ALL).zip(air_values(r)) {
+        let selected = st.qingping_metric == metric;
+        let name = metric_name(metric);
+        let spot = ui.spot(tile, name, 14.0, Act::QingpingMetric(metric));
+        spot.role = Role::Radio(selected);
+        spot.detail = value.clone();
+        if selected {
+            ui.p.fill(tile, 14.0, c.accent.alpha(0.14));
+            ui.p.stroke(tile.inset(0.5, 0.5), 14.0, 1.0, c.accent.alpha(0.65));
+        } else {
+            ui.p.fill(tile, 14.0, c.card);
+        }
+        tile.cut_top(6.0);
+        ui.center(name, tile.cut_top(20.0), 12.0, 500, if selected { c.accent } else { c.dim });
         ui.center(&value, tile.cut_top(30.0), 18.0, 600, c.text);
     }
+    a.cut_top(12.0);
+    a.cut_bottom(12.0);
+    qingping_chart(ui, a);
     let time = r.sampled.map_or_else(
         || "—".to_string(),
         |ts| {
@@ -390,6 +403,84 @@ fn qingping(ui: &mut Ui, mut a: Rect) {
         },
     );
     ui.text(&format!("{}  {time}", tr("Sampled")), footer, 12.0, 400, if stale { c.warn } else { c.dim });
+}
+
+fn qingping_chart(ui: &mut Ui, mut a: Rect) {
+    use smooth_core::date::{clock, minutes};
+    let (st, c) = (ui.st, ui.c);
+    let metric = st.qingping_metric;
+    let mut heading = a.cut_top(22.0);
+    ui.text(tr("Last 5 hours"), heading.cut_left(160.0), 13.0, 600, c.text);
+    let Some(Ok(history)) = &st.qingping_history else {
+        ui.center(if st.qingping_busy { tr("Refreshing…") } else { tr("Could not connect") }, a, 13.0, 400, c.dim);
+        return;
+    };
+    let series = history.series(metric);
+    if series.is_empty() {
+        ui.center(tr("No numbers yet"), a, 13.0, 400, c.dim);
+        return;
+    }
+    let (lo, hi) = series.iter().fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), &(_, v)| (lo.min(v), hi.max(v)));
+    let (unit, digits) = match metric {
+        Metric::Co2 => (" ppm", 0),
+        Metric::Temperature => ("°C", 1),
+        Metric::Humidity => ("%", 1),
+    };
+    let number = |v: f64| {
+        let text = format!("{v:.digits$}");
+        if smooth_core::i18n::decimal_comma() {
+            text.replace('.', ",")
+        } else {
+            text
+        }
+    };
+    let range = if hi == lo { format!("{}{unit}", number(lo)) } else { format!("{} – {}{unit}", number(lo), number(hi)) };
+    ui.right(&range, heading, 12.5, 500, c.dim);
+    if let Some(spot) = ui.out.spots.iter_mut().find(|spot| matches!(spot.role, Role::Radio(true))) {
+        spot.detail.push_str(&format!(" · {} {range}", tr("Last 5 hours")));
+    }
+
+    // Keep four readable intervals even for a level signal.
+    let step = if digits == 0 { 1.0 } else { 0.1 };
+    let raw = ((hi - lo) / 3.0).max(step);
+    let power = 10f64.powf(raw.log10().floor());
+    let tick = [1.0, 2.0, 5.0, 10.0].into_iter().map(|m| m * power).find(|&n| n >= raw).unwrap_or(raw);
+    let mut min = (((lo + hi) / (2.0 * tick)).round() - 2.0) * tick;
+    if metric != Metric::Temperature {
+        min = min.max(0.0);
+    }
+    if metric == Metric::Humidity {
+        min = min.min(100.0 - 4.0 * tick).max(0.0);
+    }
+    a.cut_top(14.0);
+    a.cut_bottom(25.0);
+    a.cut_left(48.0);
+    a.cut_right(18.0);
+    for i in 0..=4 {
+        let y = a.bottom() - a.h * i as f32 / 4.0;
+        ui.right(&number(min + tick * i as f64), rect(a.x - 48.0, y - 8.0, 39.0, 16.0), 11.0, 400, c.dim);
+        ui.p.fill(rect(a.x, y, a.w, 1.0), 0.0, c.line);
+    }
+    let start = history.end - WINDOW;
+    for hour in 0..=5 {
+        let x = a.x + a.w * hour as f32 / 5.0;
+        let t = smooth_platform::util::to_local(start + hour * 3600);
+        ui.center(&clock(minutes(t), true), rect(x - 19.0, a.bottom() + 7.0, 38.0, 16.0), 11.0, 400, c.dim);
+    }
+    // Leave long gaps blank instead of drawing a line through an offline period.
+    for segment in series.chunk_by(|l, r| r.0 - l.0 <= 30 * 60) {
+        let points: Vec<_> = segment.iter().map(|&(t, v)| (a.x + a.w * (t - start) as f32 / WINDOW as f32, a.bottom() - a.h * ((v - min) / (4.0 * tick)) as f32)).collect();
+        ui.p.series(a, &points, c.accent);
+        if series.len() <= 60 || points.len() == 1 {
+            for &(x, y) in &points {
+                ui.p.circle(x, y, 2.0, c.accent);
+            }
+        }
+        if let Some(&(x, y)) = points.last() {
+            ui.p.circle(x, y, 6.0, c.accent.alpha(0.2));
+            ui.p.circle(x, y, 3.4, c.accent);
+        }
+    }
 }
 
 fn github(ui: &mut Ui, mut a: Rect) {

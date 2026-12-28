@@ -10,6 +10,7 @@ use smooth_core::date::{countdown, minutes, Date};
 use smooth_core::feeds::Sky;
 use smooth_core::i18n::{plural, span, tr, weekday_short};
 use smooth_core::{rect, Rect};
+use smooth_platform::qingping::Metric;
 
 pub const H: f32 = 40.0;
 pub const PILL_H: f32 = 46.0;
@@ -95,14 +96,7 @@ fn detail(st: &State, i: Island) -> String {
             DiskShows::Free => format!("{}: {}", d.letter, tr("{} free").replace("{}", &bytes(d.free))),
             DiskShows::Activity => format!("{}: {}", d.letter, tr("{} active").replace("{}", &percent(d.busy))),
         }),
-        Island::Qingping => match &st.qingping {
-            Some(Ok(r)) => {
-                let [co2, temp, rh] = air_values(r);
-                let status = if r.stale(utc(st)) { tr("Old sample") } else { &r.name };
-                format!("{status} · CO₂ {co2} ppm · {temp} · {rh}")
-            }
-            _ => air_status(st).into(),
-        },
+        Island::Qingping => air_status(st).into(),
         Island::Network => format!("{} {}, {} {}", tr("Download"), speed(s.down), tr("Upload"), speed(s.up)),
         Island::Ai => {
             let all: Vec<_> = on_bar(st).map(|(p, w)| format!("{} {}", p.name, percent(st.cfg.ai.shown(w.used / 100.0)))).collect();
@@ -145,11 +139,20 @@ fn whole(st: &State, i: Island) -> Option<(String, Act)> {
         Island::Network => w("Network"),
         Island::Ai => w("AI limits"),
         Island::Github => w("GitHub"),
+        Island::Qingping if matches!(st.qingping, Some(Ok(_))) => None,
         Island::Qingping => w("Qingping"),
         Island::ScreenTime => w("Screen time"),
         Island::Wallpaper => w("Wallpaper"),
         Island::ShowDesktop => Some((super::settings::island_name(i).into(), Act::ShowDesktop)),
         Island::Status | Island::Apps | Island::Tray => None,
+    }
+}
+
+pub(super) fn metric_name(metric: Metric) -> &'static str {
+    match metric {
+        Metric::Co2 => "CO₂ · ppm",
+        Metric::Temperature => tr("Temperature"),
+        Metric::Humidity => tr("Humidity"),
     }
 }
 
@@ -451,6 +454,13 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
                     let [co2, temp, rh] = air_values(reading);
                     let stale = reading.stale(utc(st));
                     let col = if stale { c.warn } else { c.accent };
+                    let mut right = ui.p.area();
+                    let areas = [right.cut_left(r.x + 57.0), right.cut_top(r.h / 2.0), right];
+                    for ((area, metric), value) in areas.into_iter().zip(Metric::ALL).zip([&co2, &temp, &rh]) {
+                        let s = ui.spot(area, metric_name(metric), 10.0, Act::QingpingMetric(metric));
+                        s.detail = if stale { format!("{} · {value}", tr("Old sample")) } else { value.clone() };
+                        s.alt = Act::Open(What::Menu(Menu::Bar));
+                    }
                     let left = rect(r.x, 2.0, 54.0, 16.0);
                     ui.center(if stale { tr("Old sample") } else { "CO₂ ppm" }, left, 10.5, 600, col);
                     ui.center(&co2, rect(r.x, 16.0, 54.0, 21.0), 16.0, 600, c.text);

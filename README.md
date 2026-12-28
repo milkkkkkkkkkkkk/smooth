@@ -15,8 +15,11 @@ written in Rust, drawn by the compositor that Windows itself uses. No browser en
 
 ## Qingping island (this fork)
 
-Enable **Settings → Bar → Islands → Qingping**. Drag it along the bar or click it for the device name,
-sample time and a manual refresh. The bar shows CO₂ in ppm, temperature in °C and relative humidity.
+Enable **Settings → Bar → Islands → Qingping**. Click a measurement on the bar to see the last five
+hours of cloud history and its range. Switch metrics with the three cards or the bar itself. Click the
+same measurement on the bar again to close the panel. The chart uses actual sample times, leaves gaps
+longer than 30 minutes blank and shares a one-minute in-memory cache between metrics.
+Timestamped live readings are included even if the history endpoint is still catching up. The bar shows CO₂ in ppm, temperature in °C and relative humidity.
 A dash means the measurement is unavailable. Samples older than 30 minutes are flagged.
 
 This integration uses an existing **QingpingWidget** account on the same Windows user profile.
@@ -28,7 +31,7 @@ An explicit device selection is respected even if the device goes offline. Autom
 prefers a CO₂ monitor. After a failed request Smooth retries in one minute.
 
 **中文**　在「设置 → 任务栏 → 任务栏组件」开启「青萍」。首次使用需在同一 Windows 用户下
-通过 QingpingWidget 配置账户、设备和刷新间隔，之后可以退出 QingpingWidget。点击组件查看采样时间或手动刷新。
+通过 QingpingWidget 配置账户、设备和刷新间隔，之后可以退出 QingpingWidget。点击任务栏上的温度、湿度或 CO₂ 查看最近 5 小时的变化曲线和范围。在面板内点击三张卡片即可切换指标，重复点击任务栏同一指标可收起。曲线按实际采样时间绘制，超过 30 分钟的空档会断开。
 「—」表示缺少读数，超过 30 分钟的样本标记为过期。关闭组件后停止轮询。
 此分支仍使用上游的更新检查，手动安装上游版本会替换含青萍组件的程序。
 

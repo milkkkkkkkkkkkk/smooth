@@ -670,7 +670,9 @@ impl App {
                 }
             }
             Tick::Qingping => {
-                if self.st.cfg.bar.order.contains(&Island::Qingping) && !self.st.qingping_busy {
+                if self.st.qingping_busy {
+                    self.after(Tick::Qingping, 1000);
+                } else if self.st.cfg.bar.order.contains(&Island::Qingping) {
                     self.st.qingping_busy = true;
                     self.dirty |= topic::QINGPING;
                     jobs::qingping(&self.link, std::mem::take(&mut self.qingping));
@@ -1121,10 +1123,27 @@ impl App {
                 st.qingping_busy = false;
                 if st.cfg.bar.order.contains(&Island::Qingping) {
                     let minutes = if result.is_ok() { client.interval() } else { 1 };
+                    if !matches!((&st.qingping, &result), (Some(Ok(old)), Ok(new)) if old.mac == new.mac && old.times == new.times) {
+                        st.qingping_history = None;
+                    }
                     st.qingping = Some(result);
                     self.qingping = client;
                     self.dirty |= topic::QINGPING;
                     self.later(Tick::Qingping, minutes * 60_000);
+                    if self.panel() == Some(&What::Widget(Island::Qingping)) {
+                        self.load_qingping_history();
+                    }
+                }
+            }
+            Msg::QingpingHistory(client, mut result) => {
+                st.qingping_busy = false;
+                if st.cfg.bar.order.contains(&Island::Qingping) && st.qingping.is_some() {
+                    if let (Some(Ok(reading)), Ok(history)) = (&st.qingping, &mut result) {
+                        history.include_latest(reading);
+                    }
+                    st.qingping_history = Some(result);
+                    self.qingping = client;
+                    self.dirty |= topic::QINGPING;
                 }
             }
             Msg::Github(v) => {
@@ -1709,6 +1728,18 @@ impl App {
         self.soft = true;
         self.dirty |= topic::VIEW;
     }
+    // The current sample and history use one OAuth session. If a live refresh is in
+    // flight, its completion will load history for the newly selected device.
+    fn load_qingping_history(&mut self) {
+        if self.st.qingping_busy {
+            return;
+        }
+        let Some(Ok(r)) = &self.st.qingping else { return };
+        self.st.qingping_busy = true;
+        self.dirty |= topic::QINGPING;
+        jobs::qingping_history(&self.link, std::mem::take(&mut self.qingping), r.mac.clone());
+    }
+
     /// Have ready what a panel is going to show.
     fn prepare(&mut self, w: &What) {
         self.st.mixer = false;
@@ -1744,6 +1775,12 @@ impl App {
                 }
             }
             What::Update if self.st.update.release.is_none() => self.look_for_update(),
+            What::Widget(Island::Qingping) => {
+                if !matches!(&self.st.qingping_history, Some(Ok(h)) if (0..60).contains(&(util::now() - h.end))) {
+                    self.st.qingping_history = None;
+                    self.load_qingping_history();
+                }
+            }
             What::Widget(Island::Wallpaper) => jobs::wallpapers(&self.link),
             What::Widget(Island::Ai) => self.after(Tick::Limits, 0),
             What::Widget(Island::ScreenTime) => {
@@ -2189,6 +2226,7 @@ impl App {
         if was.bar.order.contains(&Island::Qingping) != now.bar.order.contains(&Island::Qingping) {
             self.cancel(Tick::Qingping);
             self.st.qingping = None;
+            self.st.qingping_history = None;
             self.qingping = Default::default();
             if now.bar.order.contains(&Island::Qingping) {
                 self.after(Tick::Qingping, 0);
