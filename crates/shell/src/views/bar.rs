@@ -95,6 +95,14 @@ fn detail(st: &State, i: Island) -> String {
             DiskShows::Free => format!("{}: {}", d.letter, tr("{} free").replace("{}", &bytes(d.free))),
             DiskShows::Activity => format!("{}: {}", d.letter, tr("{} active").replace("{}", &percent(d.busy))),
         }),
+        Island::Qingping => match &st.qingping {
+            Some(Ok(r)) => {
+                let [co2, temp, rh] = air_values(r);
+                let status = if r.stale(utc(st)) { tr("Old sample") } else { &r.name };
+                format!("{status} · CO₂ {co2} ppm · {temp} · {rh}")
+            }
+            _ => air_status(st).into(),
+        },
         Island::Network => format!("{} {}, {} {}", tr("Download"), speed(s.down), tr("Upload"), speed(s.up)),
         Island::Ai => {
             let all: Vec<_> = on_bar(st).map(|(p, w)| format!("{} {}", p.name, percent(st.cfg.ai.shown(w.used / 100.0)))).collect();
@@ -137,10 +145,39 @@ fn whole(st: &State, i: Island) -> Option<(String, Act)> {
         Island::Network => w("Network"),
         Island::Ai => w("AI limits"),
         Island::Github => w("GitHub"),
+        Island::Qingping => w("Qingping"),
         Island::ScreenTime => w("Screen time"),
         Island::Wallpaper => w("Wallpaper"),
         Island::ShowDesktop => Some((super::settings::island_name(i).into(), Act::ShowDesktop)),
         Island::Status | Island::Apps | Island::Tray => None,
+    }
+}
+
+pub(super) fn air_values(r: &smooth_platform::qingping::Reading) -> [String; 3] {
+    let decimal = |value: Option<f64>, unit: &str| {
+        value.map_or_else(
+            || "—".into(),
+            |n| {
+                let s = format!("{n:.1}{unit}");
+                if smooth_core::i18n::decimal_comma() {
+                    s.replace('.', ",")
+                } else {
+                    s
+                }
+            },
+        )
+    };
+    [r.co2.map_or_else(|| "—".into(), |n| format!("{n:.0}")), decimal(r.temperature, "°C"), decimal(r.humidity, "%")]
+}
+
+pub(super) fn air_status(st: &State) -> &'static str {
+    use smooth_platform::qingping::Failure::*;
+    match &st.qingping {
+        _ if st.qingping_busy => tr("Refreshing…"),
+        Some(Err(Setup | Authorization)) => tr("Check your account in QingpingWidget"),
+        Some(Err(Connection)) => tr("Could not connect"),
+        Some(Err(NoReading)) => tr("No numbers yet"),
+        _ => tr("Not available"),
     }
 }
 
@@ -405,6 +442,27 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
                 f.gap(7.0);
                 f.text(tr("AI limits"), 12.5, 400, c.dim);
             }
+        }
+        Island::Qingping => {
+            // The width stays fixed while a reading arrives and when the digit count changes.
+            f.gap(3.0);
+            f.add(110.0, |ui, r| {
+                if let Some(Ok(reading)) = &st.qingping {
+                    let [co2, temp, rh] = air_values(reading);
+                    let stale = reading.stale(utc(st));
+                    let col = if stale { c.warn } else { c.accent };
+                    let left = rect(r.x, 2.0, 54.0, 16.0);
+                    ui.center(if stale { tr("Old sample") } else { "CO₂ ppm" }, left, 10.5, 600, col);
+                    ui.center(&co2, rect(r.x, 16.0, 54.0, 21.0), 16.0, 600, c.text);
+                    ui.p.fill(rect(r.x + 57.0, 9.0, 1.0, 22.0), 0.5, c.track);
+                    ui.right(&temp, rect(r.x + 60.0, 3.0, 50.0, 17.0), 12.0, 600, c.text);
+                    ui.right(&rh, rect(r.x + 60.0, 19.0, 50.0, 17.0), 12.0, 400, c.dim);
+                } else {
+                    ui.p.circle(r.x + 10.0, r.cy(), 3.0, if st.qingping_busy { c.accent } else { c.warn });
+                    ui.center(tr("Qingping"), r, 13.0, 600, c.text);
+                    ui.right(if st.qingping_busy { "…" } else { "—" }, r, 12.0, 400, c.dim);
+                }
+            });
         }
         Island::Github => {
             let today = st.github.iter().find(|d| d.0 == day).map_or(0, |d| d.2);

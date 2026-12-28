@@ -13,6 +13,25 @@ written in Rust, drawn by the compositor that Windows itself uses. No browser en
 
 <p align="center"><a href="https://discord.gg/ypYdthMUR6"><img src="docs/images/discord.webp" width="100%" alt="Join us on Discord: get help, show your desktop, talk to the people who build it"></a></p>
 
+## Qingping island (this fork)
+
+Enable **Settings → Bar → Islands → Qingping**. Drag it along the bar or click it for the device name,
+sample time and a manual refresh. The bar shows CO₂ in ppm, temperature in °C and relative humidity.
+A dash means the measurement is unavailable. Samples older than 30 minutes are flagged.
+
+This integration uses an existing **QingpingWidget** account on the same Windows user profile.
+Configure the account, device and polling interval in QingpingWidget once. You can then close it.
+Smooth reads the Windows-protected `%LOCALAPPDATA%\QingpingWidget\account.dat` only when this island is
+enabled. It requests an OAuth token from `oauth.cleargrass.com` and fetches readings from
+`apis.cleargrass.com` over HTTPS. The token stays in memory. Disabling the island stops polling.
+An explicit device selection is respected even if the device goes offline. Automatic selection
+prefers a CO₂ monitor. After a failed request Smooth retries in one minute.
+
+**中文**　在「设置 → 任务栏 → 任务栏组件」开启「青萍」。首次使用需在同一 Windows 用户下
+通过 QingpingWidget 配置账户、设备和刷新间隔，之后可以退出 QingpingWidget。点击组件查看采样时间或手动刷新。
+「—」表示缺少读数，超过 30 分钟的样本标记为过期。关闭组件后停止轮询。
+此分支仍使用上游的更新检查，手动安装上游版本会替换含青萍组件的程序。
+
 ## What it does
 
 **The bar** has one island per thing: apps, date and weather, memory, processor, disks, network, AI plan limits, GitHub

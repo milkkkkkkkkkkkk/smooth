@@ -278,6 +278,7 @@ impl App {
                 }
                 self.dirty |= topic::NET;
             }
+            Act::RefreshQingping => self.after(Tick::Qingping, 0),
             Act::RefreshWifi => self.after(Tick::Rescan, 0),
             Act::Bluetooth(on) => {
                 self.st.net.bluetooth = Some(on);

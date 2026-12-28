@@ -32,6 +32,7 @@ pub fn size(st: &State, ctx: Ctx, w: &What) -> (f32, f32) {
             Island::Disk => (330.0, PAD * 2.0 + 34.0 + st.stats.disks.len().max(1) as f32 * 72.0 + 40.0),
             Island::Ai => (404.0, (PAD * 2.0 + 34.0 + if plans(st).next().is_none() { 210.0 } else { plans_height(st) - 10.0 }).min(max).min(620.0)),
             Island::Github => (400.0, 260.0),
+            Island::Qingping => (356.0, 190.0),
             Island::ScreenTime => (350.0, PAD * 2.0 + 40.0 + 60.0 + 118.0 + 8.0 + 6.0 * 38.0),
             Island::Wallpaper => (440.0, 460.0f32.min(max)),
             Island::Apps => {
@@ -131,6 +132,7 @@ pub fn draw(ui: &mut Ui, w: &What) {
             ui.button(a.cut_top(34.0), None, tr("Free up space"), Kind::Normal, Act::Url("ms-settings:storagesense".into()));
         }
         Island::Ai => limits(ui, a),
+        Island::Qingping => qingping(ui, a),
         Island::Github => github(ui, a),
         Island::ScreenTime => screen(ui, a),
         Island::Wallpaper => {
@@ -354,6 +356,40 @@ fn plan(ui: &mut Ui, r: Rect, p: &Plan) {
     if p.spare > 0 {
         ui.text(&plural(p.spare as u64, "reset left to use", "resets left to use"), q.cut_top(LINE), 12.0, 400, c.dim);
     }
+}
+
+fn qingping(ui: &mut Ui, mut a: Rect) {
+    let (st, c) = (ui.st, ui.c);
+    let mut footer = a.cut_bottom(34.0);
+    let refresh = footer.cut_right(112.0);
+    if st.qingping_busy {
+        ui.center(tr("Refreshing…"), refresh, 12.0, 400, c.dim);
+    } else {
+        ui.button(refresh, Some(g::REFRESH), tr("Refresh"), Kind::Normal, Act::RefreshQingping);
+    }
+    let Some(Ok(r)) = &st.qingping else {
+        ui.empty(a, g::GLOBE, tr("Qingping"), air_status(st));
+        return;
+    };
+    let stale = r.stale(utc(st));
+    title(ui, &mut a, if r.name.is_empty() { tr("Qingping") } else { &r.name }, if stale { tr("Old sample") } else { tr("Qingping") });
+    a.cut_top(5.0);
+    let labels = ["CO₂ · ppm", tr("Temperature"), tr("Humidity")];
+    let row = a.cut_top(70.0).columns(3, 8.0);
+    for ((mut tile, name), value) in row.into_iter().zip(labels).zip(air_values(r)) {
+        ui.card(tile);
+        tile.cut_top(8.0);
+        ui.center(name, tile.cut_top(20.0), 12.0, 400, c.dim);
+        ui.center(&value, tile.cut_top(30.0), 18.0, 600, c.text);
+    }
+    let time = r.sampled.map_or_else(
+        || "—".to_string(),
+        |ts| {
+            let local = smooth_platform::util::to_local(ts);
+            format!("{} {}", Date::of(local).key(), st.clock(smooth_core::date::minutes(local)))
+        },
+    );
+    ui.text(&format!("{}  {time}", tr("Sampled")), footer, 12.0, 400, if stale { c.warn } else { c.dim });
 }
 
 fn github(ui: &mut Ui, mut a: Rect) {

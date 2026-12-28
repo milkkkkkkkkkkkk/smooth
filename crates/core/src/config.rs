@@ -101,6 +101,7 @@ pub enum Island {
     Network,
     Ai,
     Github,
+    Qingping,
     ScreenTime,
     Wallpaper,
     Tray,
@@ -118,6 +119,7 @@ impl Island {
         Island::Network,
         Island::Ai,
         Island::Github,
+        Island::Qingping,
         Island::ScreenTime,
         Island::Wallpaper,
         Island::Tray,
@@ -498,6 +500,8 @@ mod tests {
         c.bar.pins = Some(vec!["a".into()]);
         assert!(!Config::parse("[bar]\nall_screens = false").bar.floating_panels);
         c.bar.floating_panels = true;
+        assert!(!c.bar.order.contains(&Island::Qingping));
+        c.bar.order.push(Island::Qingping);
         assert!(!c.bar.order.contains(&Island::ShowDesktop));
         c.bar.order.push(Island::ShowDesktop);
         assert_eq!(Config::parse(&toml::to_string_pretty(&c).unwrap()), c);

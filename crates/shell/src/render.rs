@@ -88,6 +88,14 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
     let island = |s: &str| Island::ALL.iter().copied().find(|i| format!("{i:?}").to_lowercase() == s);
     Some(vec![match name {
         "bar" => return Some(vec![]),
+        "qingping" | "widget-qingping" => {
+            st.qingping = Some(Ok(os::qingping::Reading { name: "Qingping Air Monitor".into(), co2: Some(782.0), temperature: Some(23.6), humidity: Some(48.2), sampled: Some(os::util::now()) }));
+            if name == "qingping" {
+                What::Island(Island::Qingping)
+            } else {
+                What::Widget(Island::Qingping)
+            }
+        }
         "home" => What::Home,
         "month" => {
             st.month = true;

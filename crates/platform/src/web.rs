@@ -36,7 +36,27 @@ fn status(code: u32) -> HRESULT {
 }
 
 /// Not more than about `limit` bytes. `so_far` hears how many there are.
-pub fn fetch(url: &str, limit: usize, mut so_far: impl FnMut(usize)) -> Result<Vec<u8>> {
+pub fn fetch(url: &str, limit: usize, so_far: impl FnMut(usize)) -> Result<Vec<u8>> {
+    request(url, limit, so_far, None, None)
+}
+
+pub(crate) fn authenticated(url: &str, authorization: &str, form: Option<&[u8]>) -> Result<Vec<u8>> {
+    if authorization.contains(['\r', '\n', '\0']) {
+        return Err(E_INVALIDARG.into());
+    }
+    let mut headers = format!("Authorization: {authorization}\r\nAccept: application/json\r\n");
+    if form.is_some() {
+        headers.push_str("Content-Type: application/x-www-form-urlencoded\r\n");
+    }
+    let headers: Vec<_> = headers.encode_utf16().collect();
+    request(url, LIMIT, |_| {}, Some(&headers), form)
+}
+
+pub(crate) fn unauthorized(e: &Error) -> bool {
+    e.code() == status(401) || e.code() == status(403)
+}
+
+fn request(url: &str, limit: usize, mut so_far: impl FnMut(usize), headers: Option<&[u16]>, form: Option<&[u8]>) -> Result<Vec<u8>> {
     unsafe {
         let wide: Vec<u16> = url.encode_utf16().collect();
         // A length of 0 tells WinHTTP to look for a terminating NUL, which wide does not have.
@@ -56,10 +76,19 @@ pub fn fetch(url: &str, limit: usize, mut so_far: impl FnMut(usize)) -> Result<V
         let agent = HSTRING::from(concat!("Smooth/", env!("CARGO_PKG_VERSION")));
         let s = Handle::new(WinHttpOpen(&agent, WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, None, None, 0))?;
         WinHttpSetTimeouts(s.0, 5000, 5000, 5000, 10000)?;
-        // No compression: with it, reading fails on some machines, and the documents are small.
+        // Leave compression off for ordinary downloads.
         let c = Handle::new(WinHttpConnect(s.0, &host, u.nPort, 0))?;
-        let r = Handle::new(WinHttpOpenRequest(c.0, w!("GET"), &path, None, None, std::ptr::null(), WINHTTP_FLAG_SECURE))?;
-        WinHttpSendRequest(r.0, None, None, 0, 0, 0)?;
+        let method = if form.is_some() { w!("POST") } else { w!("GET") };
+        let r = Handle::new(WinHttpOpenRequest(c.0, method, &path, None, None, std::ptr::null(), WINHTTP_FLAG_SECURE))?;
+        if headers.is_some() {
+            // Never forward credentials to a redirect target.
+            let flags = WINHTTP_DISABLE_REDIRECTS | WINHTTP_DISABLE_COOKIES;
+            WinHttpSetOption(Some(r.0), WINHTTP_OPTION_DISABLE_FEATURE, Some(&flags.to_ne_bytes()))?;
+            let decoding = WINHTTP_DECOMPRESSION_FLAG_GZIP | WINHTTP_DECOMPRESSION_FLAG_DEFLATE;
+            WinHttpSetOption(Some(r.0), WINHTTP_OPTION_DECOMPRESSION, Some(&decoding.to_ne_bytes()))?;
+        }
+        let len = form.map_or(0, |b| b.len() as u32);
+        WinHttpSendRequest(r.0, headers, form.map(|b| b.as_ptr() as _), len, len, 0)?;
         WinHttpReceiveResponse(r.0, std::ptr::null_mut())?;
         let (mut code, mut n) = (0u32, 4u32);
         WinHttpQueryHeaders(r.0, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER, None, Some(&mut code as *mut _ as _), &mut n, std::ptr::null_mut())?;

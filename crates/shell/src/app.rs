@@ -69,6 +69,7 @@ pub enum Tick {
     Weather,
     Calendars,
     Github,
+    Qingping,
     Limits,
     Agents,
     /// Is there a new version?
@@ -163,6 +164,7 @@ pub struct App {
     pub screens: Vec<Overlay>,
     pub shown: Shown,
     pub dirty: u32,
+    qingping: os::qingping::Client,
     timers: Vec<(Tick, Instant)>,
     pub unsaved: Unsaved,
     lister: wins::Lister,
@@ -286,6 +288,7 @@ impl App {
             screens: vec![],
             shown: Shown::default(),
             dirty: topic::ALL,
+            qingping: Default::default(),
             timers: vec![],
             unsaved: Unsaved::default(),
             lister: wins::Lister::default(),
@@ -351,7 +354,7 @@ impl App {
         a.wallpaper();
         a.power();
         let now = Instant::now();
-        for t in [Tick::Minute, Tick::Weather, Tick::Calendars, Tick::Github, Tick::Limits, Tick::Agents, Tick::Look] {
+        for t in [Tick::Minute, Tick::Weather, Tick::Calendars, Tick::Github, Tick::Qingping, Tick::Limits, Tick::Agents, Tick::Look] {
             a.at(t, now);
         }
         a.arrived();
@@ -666,6 +669,13 @@ impl App {
                     self.after(Tick::Calendars, 30 * 60_000);
                 }
             }
+            Tick::Qingping => {
+                if self.st.cfg.bar.order.contains(&Island::Qingping) && !self.st.qingping_busy {
+                    self.st.qingping_busy = true;
+                    self.dirty |= topic::QINGPING;
+                    jobs::qingping(&self.link, std::mem::take(&mut self.qingping));
+                }
+            }
             Tick::Github => {
                 if !self.st.cfg.feeds.github.is_empty() {
                     jobs::github(&self.link, &self.st.cfg.feeds.github);
@@ -773,7 +783,7 @@ impl App {
             Ev::Resumed => {
                 self.after(Tick::Display, 800);
                 self.after(Tick::Minute, 0);
-                for t in [Tick::Weather, Tick::Calendars, Tick::Github] {
+                for t in [Tick::Weather, Tick::Calendars, Tick::Github, Tick::Qingping] {
                     self.later(t, 8000);
                 }
                 let _ = self.to.net.send(net::Cmd::Refresh);
@@ -1106,6 +1116,16 @@ impl App {
             Msg::Events(v) => {
                 st.events = v;
                 self.dirty |= topic::AGENDA;
+            }
+            Msg::Qingping(client, result) => {
+                st.qingping_busy = false;
+                if st.cfg.bar.order.contains(&Island::Qingping) {
+                    let minutes = if result.is_ok() { client.interval() } else { 1 };
+                    st.qingping = Some(result);
+                    self.qingping = client;
+                    self.dirty |= topic::QINGPING;
+                    self.later(Tick::Qingping, minutes * 60_000);
+                }
             }
             Msg::Github(v) => {
                 st.github = v;
@@ -2165,6 +2185,14 @@ impl App {
         }
         if now.general.updates && !was.general.updates {
             self.look_for_update();
+        }
+        if was.bar.order.contains(&Island::Qingping) != now.bar.order.contains(&Island::Qingping) {
+            self.cancel(Tick::Qingping);
+            self.st.qingping = None;
+            self.qingping = Default::default();
+            if now.bar.order.contains(&Island::Qingping) {
+                self.after(Tick::Qingping, 0);
+            }
         }
         if was.feeds.github != now.feeds.github {
             self.st.github.clear();
