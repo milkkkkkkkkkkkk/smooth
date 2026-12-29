@@ -58,7 +58,7 @@ pub fn draw(ui: &mut Ui) {
     let own = Version::own();
     let newer = u.newer().is_some();
     let shown = u.release.as_ref().map_or(own, |r| r.version);
-    ui.text(&format!("{} {shown}", smooth_core::APP), rect(head.x, head.y + 1.0, head.w, 25.0), 19.0, 600, c.text);
+    ui.text(&format!("{} {shown} · {}", smooth_core::APP, tr("Qingping")), rect(head.x, head.y + 1.0, head.w, 25.0), 19.0, 600, c.text);
     let sub = match (&u.stage, newer) {
         (_, true) => tr("You have {}").replace("{}", &own.to_string()),
         (Stage::Looking, _) => tr("Looking for a new version…").into(),
@@ -102,7 +102,8 @@ pub fn draw(ui: &mut Ui) {
             ui.center(label, r, 13.0, 600, ink);
             ui.p.unclip();
         }
-        ui.spot(r, label, 14.0, Act::None).glow = None;
+        let s = ui.spot(r, label, 14.0, Act::None);
+        (s.role, s.value, s.glow) = (Role::Progress, v, None);
         return;
     }
     let mut last = |label: &str, kind, act| {
