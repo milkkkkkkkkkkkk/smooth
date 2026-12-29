@@ -219,7 +219,16 @@ pub fn limit(ai: &Ai, used: f32) -> String {
     }
 }
 pub fn speed(v: f64) -> String {
-    format!("{}{}", bytes(v as u64), tr("/s"))
+    let rate = if v < 1024.0 {
+        if v > 0.0 && v < 1.0 {
+            "<1 B".into()
+        } else {
+            format!("{v:.0} B")
+        }
+    } else {
+        bytes(v as u64)
+    };
+    format!("{}{}", rate, tr("/s"))
 }
 
 fn gauge(f: &mut Flow, v: f32, glyph: char) {
@@ -839,6 +848,14 @@ pub fn code(ui: &mut Ui) {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn small_transfers_still_show_up() {
+        assert!(super::speed(0.0).starts_with("0 B"));
+        assert!(super::speed(0.25).starts_with("<1 B"));
+        assert!(super::speed(27.0).starts_with("27 B"));
+        assert!(super::speed(1024.0).starts_with("1 "));
+    }
+
     #[test]
     fn show_desktop_is_a_button_without_a_panel() {
         use super::*;

@@ -4,6 +4,7 @@ use std::time::{Duration, Instant};
 use windows::core::*;
 use windows::Win32::Foundation::*;
 use windows::Win32::NetworkManagement::IpHelper::*;
+use windows::Win32::NetworkManagement::Ndis::IfOperStatusUp;
 use windows::Win32::Storage::FileSystem::*;
 use windows::Win32::System::Diagnostics::ToolHelp::*;
 use windows::Win32::System::Ioctl::*;
@@ -42,7 +43,7 @@ pub struct Process {
 #[derive(Default)]
 pub struct Sampler {
     cpu: (u64, u64),
-    net: Option<(u64, u64, Instant)>,
+    net: Option<(Counters, Instant)>,
     /// Idle time and clock of each drive, by its number.
     drives: HashMap<u32, (i64, i64)>,
     /// `(creation_time, kernel + user)` per PID for `top()`.
@@ -73,14 +74,7 @@ impl Sampler {
         unsafe {
             let _ = GlobalMemoryStatusEx(&mut m);
         }
-        let (rx, tx) = traffic();
-        let now = Instant::now();
-        let (mut down, mut up) = (0.0, 0.0);
-        if let Some((r0, t0, at)) = self.net {
-            let s = (now - at).as_secs_f64().max(0.001);
-            (down, up) = (rx.saturating_sub(r0) as f64 / s, tx.saturating_sub(t0) as f64 / s);
-        }
-        self.net = Some((rx, tx, now));
+        let (down, up) = traffic().map_or((0.0, 0.0), |counters| self.rates(counters, Instant::now()));
         let mut list = if disks { self::disks() } else { vec![] };
         if disk_activity && !list.is_empty() {
             self.activity(&mut list);
@@ -88,6 +82,23 @@ impl Sampler {
             self.drives.clear();
         }
         Stats { cpu: if first || dt == 0 { 0.0 } else { 1.0 - di as f32 / dt as f32 }, mem_used: m.ullTotalPhys - m.ullAvailPhys, mem_total: m.ullTotalPhys, disks: list, down, up }
+    }
+
+    fn rates(&mut self, current: Counters, now: Instant) -> (f64, f64) {
+        let mut rates = (0.0, 0.0);
+        if let Some((previous, at)) = &self.net {
+            let seconds = now.duration_since(*at).as_secs_f64().max(0.001);
+            // Subtract per interface before adding. A new adapter may already have
+            // gigabytes on its counters and an unplugged one must not cancel another.
+            for (id, &(rx, tx)) in &current {
+                if let Some(&(old_rx, old_tx)) = previous.get(id) {
+                    rates.0 += rx.saturating_sub(old_rx) as f64 / seconds;
+                    rates.1 += tx.saturating_sub(old_tx) as f64 / seconds;
+                }
+            }
+        }
+        self.net = Some((current, now));
+        rates
     }
 
     /// Partitions of one drive share its activity, as in Task Manager.
@@ -170,18 +181,43 @@ fn process_cpu(old: Option<(u64, u64)>, created: u64, used: u64, dt: u64) -> f32
     }
 }
 
-fn traffic() -> (u64, u64) {
+type Counters = HashMap<GUID, (u64, u64)>;
+
+fn interfaces(rows: &[MIB_IF_ROW2], fallback: impl FnOnce() -> Option<u32>) -> Counters {
+    // MIB_IF_ROW2.InterfaceAndOperStatusFlags, in the order defined in netioapi.h.
+    const HARDWARE: u8 = 1;
+    const FILTER: u8 = 1 << 1;
+    const ENDPOINT: u8 = 1 << 7;
+    let mut active = rows.iter().filter(|r| r.OperStatus == IfOperStatusUp && r.Type != IF_TYPE_SOFTWARE_LOOPBACK && r.InterfaceAndOperStatusFlags._bitfield & (FILTER | ENDPOINT) == 0);
+    // Sum wired, wireless and cellular hardware. A VPN's virtual route can miss
+    // direct traffic, and counting the tunnel as well would count its packets twice.
+    let mut counters = Counters::new();
+    for row in active.clone().filter(|r| r.InterfaceAndOperStatusFlags._bitfield & HARDWARE != 0) {
+        counters.insert(row.InterfaceGuid, (row.InOctets, row.OutOctets));
+    }
+    // A virtual machine may have no hardware interfaces at all.
+    if counters.is_empty() {
+        if let Some(row) = fallback().and_then(|index| active.find(|r| r.InterfaceIndex == index)) {
+            counters.insert(row.InterfaceGuid, (row.InOctets, row.OutOctets));
+        }
+    }
+    counters
+}
+
+fn traffic() -> Option<Counters> {
     unsafe {
-        // Only the interface that leads to the internet; virtual ones would count twice.
-        let mut i = 0u32;
-        if GetBestInterface(u32::from_le_bytes([1, 1, 1, 1]), &mut i) != 0 {
-            return (0, 0);
+        let mut table = std::ptr::null_mut();
+        if GetIfTable2(&mut table).is_err() || table.is_null() {
+            return None;
         }
-        let mut row = MIB_IF_ROW2 { InterfaceIndex: i, ..Default::default() };
-        if GetIfEntry2(&mut row).is_err() {
-            return (0, 0);
-        }
-        (row.InOctets, row.OutOctets)
+        // The trailing array contains NumEntries rows, valid until FreeMibTable.
+        let rows = std::slice::from_raw_parts(std::ptr::addr_of!((*table).Table).cast::<MIB_IF_ROW2>(), (*table).NumEntries as usize);
+        let counters = interfaces(rows, || {
+            let mut index = 0;
+            (GetBestInterface(u32::from_le_bytes([1, 1, 1, 1]), &mut index) == 0).then_some(index)
+        });
+        FreeMibTable(table.cast());
+        Some(counters)
     }
 }
 
@@ -235,6 +271,40 @@ pub fn disks() -> Vec<Disk> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn physical_traffic_excludes_tunnels_filters_and_loopback() {
+        let row = |i: u32, flags: u8| MIB_IF_ROW2 {
+            InterfaceIndex: i,
+            InterfaceGuid: GUID::from_u128(i as u128),
+            InterfaceAndOperStatusFlags: MIB_IF_ROW2_0 { _bitfield: flags },
+            OperStatus: IfOperStatusUp,
+            Type: IF_TYPE_ETHERNET_CSMACD,
+            InOctets: i as u64 * 100,
+            OutOctets: i as u64 * 10,
+            ..Default::default()
+        };
+        let mut rows = vec![row(50, 0), row(20, 5), row(21, 1), row(22, 3), row(23, 1), row(24, 1), row(25, 129)];
+        rows[4].Type = IF_TYPE_SOFTWARE_LOOPBACK;
+        rows[5].OperStatus = windows::Win32::NetworkManagement::Ndis::IfOperStatusDown;
+        let physical = interfaces(&rows, || panic!("No route lookup needed"));
+        assert_eq!(physical, Counters::from([(GUID::from_u128(20), (2000, 200)), (GUID::from_u128(21), (2100, 210))]));
+        assert_eq!(interfaces(&rows[..1], || Some(50)), Counters::from([(GUID::from_u128(50), (5000, 500))]));
+        assert!(interfaces(&rows[4..], || Some(23)).is_empty());
+    }
+
+    #[test]
+    fn network_rates_handle_hotplug_and_resets() {
+        let mut s = Sampler::default();
+        let (a, b) = (GUID::from_u128(1), GUID::from_u128(2));
+        let t = Instant::now();
+        let at = |sec| t + Duration::from_secs(sec);
+        assert_eq!(s.rates(Counters::from([(a, (100, 200))]), t), (0.0, 0.0));
+        assert_eq!(s.rates(Counters::from([(a, (400, 250)), (b, (90000, 5000))]), at(2)), (150.0, 25.0));
+        assert_eq!(s.rates(Counters::from([(a, (600, 300)), (b, (90500, 5200))]), at(3)), (700.0, 250.0));
+        assert_eq!(s.rates(Counters::from([(a, (650, 350))]), at(4)), (50.0, 50.0));
+        assert_eq!(s.rates(Counters::from([(a, (5, 0))]), at(5)), (0.0, 0.0));
+    }
+
     #[test]
     fn activity_is_the_time_not_idle() {
         assert_eq!(busy((0, 0), (75, 100)), 0.25);

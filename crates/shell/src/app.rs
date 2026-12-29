@@ -503,7 +503,7 @@ impl App {
                 Tick::Stats,
                 if self.st.cpu.len() < 2 {
                     250
-                } else if widget.is_some() {
+                } else if widget.is_some() || self.st.cfg.bar.order.contains(&Island::Network) {
                     1000
                 } else {
                     2000
