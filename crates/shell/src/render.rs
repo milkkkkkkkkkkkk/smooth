@@ -88,7 +88,7 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
     let island = |s: &str| Island::ALL.iter().copied().find(|i| format!("{i:?}").to_lowercase() == s);
     Some(vec![match name {
         "bar" => return Some(vec![]),
-        "qingping" | "widget-qingping" => {
+        "qingping" | "widget-qingping" | "qingping-hover" => {
             st.qingping = Some(Ok(os::qingping::Reading {
                 name: "Qingping Air Monitor".into(),
                 co2: Some(782.0),
@@ -105,6 +105,9 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
                 })
                 .collect();
             st.qingping_history = Some(Ok(os::qingping::History { end, samples }));
+            if name == "qingping-hover" {
+                st.qingping_hover = Some(end - 12 * 600);
+            }
             if name == "qingping" {
                 What::Island(Island::Qingping)
             } else {

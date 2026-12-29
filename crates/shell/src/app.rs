@@ -1776,6 +1776,7 @@ impl App {
             }
             What::Update if self.st.update.release.is_none() => self.look_for_update(),
             What::Widget(Island::Qingping) => {
+                self.st.qingping_hover = None;
                 if !matches!(&self.st.qingping_history, Some(Ok(h)) if (0..60).contains(&(util::now() - h.end))) {
                     self.st.qingping_history = None;
                     self.load_qingping_history();

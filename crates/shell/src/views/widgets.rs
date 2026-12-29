@@ -8,7 +8,7 @@ use smooth_core::i18n::{capital, plural, span, tr, weekday, weekday_short};
 use smooth_core::usage::{seats, Plan, Window};
 use smooth_core::{rect, Rect};
 use smooth_platform::media::{Button, Cmd, Player};
-use smooth_platform::qingping::{Metric, WINDOW};
+use smooth_platform::qingping::{History, Metric, WINDOW};
 use smooth_platform::wins::Win;
 
 const PAD: f32 = 18.0;
@@ -405,6 +405,17 @@ fn qingping(ui: &mut Ui, mut a: Rect) {
     ui.text(&format!("{}  {time}", tr("Sampled")), footer, 12.0, 400, if stale { c.warn } else { c.dim });
 }
 
+/// Snap to a real sample on the time axis. Do not stretch a lone point over an offline period.
+pub(crate) fn qingping_sample(history: &History, metric: Metric, area: Rect, x: f32, y: f32) -> Option<i64> {
+    if area.w <= 0.0 || area.h <= 0.0 || !area.inset(-3.0, -3.0).contains(x, y) {
+        return None;
+    }
+    let fraction = ((x - area.x) / area.w).clamp(0.0, 1.0);
+    let at = history.end - WINDOW + (fraction * WINDOW as f32).round() as i64;
+    let radius = 15 * 60;
+    history.samples.range(at - radius..=at + radius).filter_map(|(&time, values)| values[metric as usize].map(|_| time)).min_by_key(|time| time.abs_diff(at))
+}
+
 fn qingping_chart(ui: &mut Ui, mut a: Rect) {
     use smooth_core::date::{clock, minutes};
     let (st, c) = (ui.st, ui.c);
@@ -456,6 +467,7 @@ fn qingping_chart(ui: &mut Ui, mut a: Rect) {
     a.cut_bottom(25.0);
     a.cut_left(48.0);
     a.cut_right(18.0);
+    ui.out.qingping_plot = Some(a);
     for i in 0..=4 {
         let y = a.bottom() - a.h * i as f32 / 4.0;
         ui.right(&number(min + tick * i as f64), rect(a.x - 48.0, y - 8.0, 39.0, 16.0), 11.0, 400, c.dim);
@@ -467,9 +479,10 @@ fn qingping_chart(ui: &mut Ui, mut a: Rect) {
         let t = smooth_platform::util::to_local(start + hour * 3600);
         ui.center(&clock(minutes(t), true), rect(x - 19.0, a.bottom() + 7.0, 38.0, 16.0), 11.0, 400, c.dim);
     }
+    let point = |(t, v): (i64, f64)| (a.x + a.w * (t - start) as f32 / WINDOW as f32, a.bottom() - a.h * ((v - min) / (4.0 * tick)) as f32);
     // Leave long gaps blank instead of drawing a line through an offline period.
     for segment in series.chunk_by(|l, r| r.0 - l.0 <= 30 * 60) {
-        let points: Vec<_> = segment.iter().map(|&(t, v)| (a.x + a.w * (t - start) as f32 / WINDOW as f32, a.bottom() - a.h * ((v - min) / (4.0 * tick)) as f32)).collect();
+        let points: Vec<_> = segment.iter().copied().map(point).collect();
         ui.p.series(a, &points, c.accent);
         if series.len() <= 60 || points.len() == 1 {
             for &(x, y) in &points {
@@ -480,6 +493,29 @@ fn qingping_chart(ui: &mut Ui, mut a: Rect) {
             ui.p.circle(x, y, 6.0, c.accent.alpha(0.2));
             ui.p.circle(x, y, 3.4, c.accent);
         }
+    }
+    let Some(t) = st.qingping_hover else { return };
+    let Some(v) = history.samples.get(&t).and_then(|values| values[metric as usize]) else { return };
+    let (x, y) = point((t, v));
+    ui.p.fill(rect(x - 0.5, a.y, 1.0, a.h), 0.0, c.accent.alpha(0.55));
+    ui.p.circle(x, y, 7.5, c.accent.alpha(0.24));
+    ui.p.circle(x, y, 5.0, c.solid);
+    ui.p.circle(x, y, 3.5, c.accent);
+
+    let local = smooth_platform::util::to_local(t);
+    let time = format!("{}:{:02}", clock(minutes(local), true), local.rem_euclid(60));
+    let value = format!("{}{unit}", number(v));
+    let label = format!("{time}  ·  {value}");
+    let width = ui.p.measure(&label, 12.5, 600).ceil() + 22.0;
+    let left = (x - width / 2.0).clamp(a.x, (a.right() - width).max(a.x));
+    let top = if y - a.y >= 42.0 { y - 41.0 } else { y + 12.0 };
+    let bubble = rect(left, top, width, 29.0);
+    ui.p.fill(bubble.offset(0.0, 2.0), 10.0, smooth_core::color::Color::BLACK.alpha(0.15));
+    ui.p.fill(bubble, 10.0, c.solid);
+    ui.p.stroke(bubble, 10.0, 1.0, c.accent.alpha(0.55));
+    ui.center(&label, bubble, 12.5, 600, c.text);
+    if let Some(spot) = ui.out.spots.iter_mut().find(|spot| matches!(spot.role, Role::Radio(true))) {
+        spot.detail.push_str(&format!(" · {label}"));
     }
 }
 
@@ -672,6 +708,22 @@ pub fn body(ui: &mut Ui, w: &What) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn chart_hover_uses_sample_times_and_the_selected_metric() {
+        let history = History { end: WINDOW, samples: [(0, [Some(520.0), None, None]), (600, [Some(601.0), None, None]), (720, [None, Some(21.5), None]), (WINDOW, [None, None, Some(35.0)])].into() };
+        let plot = rect(20.0, 60.0, 300.0, 120.0);
+        let hover = |metric, x, y| qingping_sample(&history, metric, plot, x, y);
+        assert_eq!(hover(Metric::Co2, 20.0, 60.0), Some(0));
+        assert_eq!(hover(Metric::Co2, 24.9, 172.0), Some(0));
+        assert_eq!(hover(Metric::Co2, 25.1, 90.0), Some(600));
+        assert_eq!(hover(Metric::Temperature, 30.0, 100.0), Some(720));
+        assert_eq!(hover(Metric::Humidity, 320.0, 180.0), Some(WINDOW));
+        assert_eq!(hover(Metric::Humidity, 30.0, 80.0), None);
+        assert_eq!(hover(Metric::Co2, 150.0, 100.0), None);
+        assert_eq!(hover(Metric::Co2, 30.0, 185.0), None);
+        assert_eq!(hover(Metric::Co2, 15.0, 80.0), None);
+    }
 
     fn example() -> State {
         let mut st = State::new(Default::default(), smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None });

@@ -221,11 +221,30 @@ impl App {
         }
     }
 
+    fn point_qingping(&mut self, n: usize, slot: Option<Slot>, at: Option<(f32, f32)>) {
+        if self.st.qingping_hover.is_none() && self.panel() != Some(&What::Widget(Island::Qingping)) {
+            return;
+        }
+        let sample = at.and_then(|(x, y)| {
+            let surface = self.screens[n].surface(slot?)?;
+            let area = surface.page.out.qingping_plot?;
+            let (x, y) = surface.local(x, y)?;
+            let history = self.st.qingping_history.as_ref()?.as_ref().ok()?;
+            crate::views::widgets::qingping_sample(history, self.st.qingping_metric, area, x, y)
+        });
+        if self.st.qingping_hover != sample {
+            self.st.qingping_hover = sample;
+            self.dirty |= topic::QINGPING_HOVER;
+        }
+    }
+
     /// The pointer is at a point of screen `n`, or has left it.
     pub fn point(&mut self, n: usize, at: Option<(f32, f32)>) {
         let win = self.screens[n].input;
         let hit = at.and_then(|(x, y)| self.screens[n].hit(&self.st, x, y)).filter(|(s, _)| self.shown.menu.is_none() || *s == Slot::Menu).map(|(s, p)| (win, s, p));
         self.pointer = at.map(|(x, y)| (win, x, y));
+        // Adjacent samples belong to the same surface and have no separate buttons.
+        self.point_qingping(n, hit.map(|(_, slot, _)| slot), at);
         let over_apps = matches!(hit, Some((_, Slot::Bar(Island::Apps), _)));
         if hit == self.hover {
             if let (true, Some((x, _))) = (over_apps, at) {
@@ -1002,6 +1021,8 @@ impl App {
                 let over = self.hover;
                 let hit = self.screens[n].hit(&self.st, x, y).map(|(s, p)| (w, s, p));
                 if hit == over {
+                    // A refresh can move the time axis under a stationary pointer.
+                    self.point_qingping(n, hit.map(|(_, slot, _)| slot), Some((x, y)));
                     if let Some((_, slot, place)) = over {
                         let _ = self.screens[n].with(&self.st, self.motion, slot, |cx, s| s.page.hover(cx, place));
                     }
